@@ -391,7 +391,7 @@ function beginStage(){
 
 /* ---------- 输入 ---------- */
 const keyMap = {
-  solo: { shoot: ['Space'], bomb: ['KeyD'] },
+  solo: { shoot: ['KeyS', 'ArrowDown', 'Space'], bomb: ['KeyW', 'ArrowUp'] },
   duo:  { shoot0: ['KeyS'], bomb0: ['KeyW'], shoot1: ['ArrowDown'], bomb1: ['ArrowUp'] }
 };
 
@@ -1513,7 +1513,7 @@ function showMenu(){
     '<div class="rules">' +
       '<b>操作</b>' +
       '<div class="keyrow">' +
-        '<span>单人：<kbd>空格</kbd>放钩 · <kbd>D</kbd>引爆 · 也可直接点击画面</span>' +
+        '<span>单人：<kbd>W</kbd>炸药 <kbd>S</kbd>放钩（<kbd>↑</kbd><kbd>↓</kbd> 或空格、点击同样可用）</span>' +
       '</div>' +
       '<div class="keyrow">' +
         '<span>双人 P1：<kbd>W</kbd>炸药 <kbd>S</kbd>放钩</span>' +
