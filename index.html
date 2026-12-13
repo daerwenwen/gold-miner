@@ -56,6 +56,7 @@
   .shopitem .txt .n{color:#ffe3a3;font-weight:700;font-size:1.02em}
   .shopitem .txt .d{color:#9c8a72;font-size:.86em;line-height:1.5}
   .shopitem button{flex:none;padding:.55em 1em;font-size:.92em;min-width:4.6em}
+  .shopitem.bought{opacity:.55}
   .money{font-size:1.2em;color:#ffd873;font-weight:700}
   .scoreline{display:flex;justify-content:space-around;margin:1.2em 0;font-size:1.1em}
   .scoreline .p1{color:#7fd2ff}
@@ -233,7 +234,9 @@ const state = {
   endDelay: 0,
   lastTs: 0,
   combo: 0,
-  timeWarn: -1
+  timeWarn: -1,
+  timeBonus: 0,
+  shopBought: null
 };
 
 function makePlayer(x, id, name, accent){
@@ -362,11 +365,13 @@ function startGame(mode){
 function beginStage(){
   if (state.mode === 'solo'){
     const cfg = LEVELS[Math.min(state.level, LEVELS.length - 1)];
+    state.timeBonus = state.extraTime;
     state.timeLeft = cfg.time + state.extraTime;
     state.extraTime = 0;
     state.items = generateField(cfg.spawn, 1200 + state.level * 37, state.players);
   } else {
     const cfg = DUO_ROUNDS[Math.min(state.round, DUO_ROUNDS.length - 1)];
+    state.timeBonus = 0;
     state.timeLeft = cfg.time;
     state.items = generateField(cfg.spawn, 4400 + state.round * 91, state.players);
   }
@@ -1368,6 +1373,11 @@ function drawHUD(){
     ctx.fillStyle = prog >= 1 ? '#8ef0a0' : pg;
     ctx.beginPath(); ctx.roundRect(barX, barY, Math.max(4, barW * prog), barH, 4); ctx.fill();
 
+    // 已生效的道具
+    let bx = 536;
+    if (p.strength){ bx = drawBuffPill(bx, 54, '力量 +35%', '#8ef0a0', 13) + 8; }
+    if (state.timeBonus > 0){ bx = drawBuffPill(bx, 54, '沙漏 +' + state.timeBonus + 's', '#8fd0ff', 13) + 8; }
+
     // 关卡
     ctx.textAlign = 'left';
     ctx.font = 'bold 17px "PingFang SC",system-ui,sans-serif';
@@ -1407,6 +1417,39 @@ function drawDuoPanel(x, p, color, label){
   ctx.fillText('$' + p.money, x, 52);
 
   drawBombChip(x + 160, 52, p.bombs);
+
+  if (p.strength){ drawBuffPill(x, 72, '力量 +35%', '#8ef0a0', 11); }
+}
+
+function drawBuffPill(x, cy, text, color, fs){
+  fs = fs || 13;
+  ctx.save();
+  ctx.font = 'bold ' + fs + 'px "PingFang SC",system-ui,sans-serif';
+  const tw = ctx.measureText(text).width;
+  const h = fs + 13;
+  const w = tw + 30;
+
+  ctx.beginPath();
+  ctx.roundRect(x, cy - h / 2, w, h, h / 2);
+  ctx.fillStyle = 'rgba(255,232,180,.09)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,220,150,.28)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(x + 12, cy, 3, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = color;
+  ctx.font = 'bold ' + fs + 'px "PingFang SC",system-ui,sans-serif';
+  ctx.fillText(text, x + 21, cy + 0.5);
+  ctx.restore();
+
+  return x + w;
 }
 
 function drawBombChip(x, y, n){
@@ -1489,7 +1532,7 @@ function handleAction(act, btn){
       state.level++;
       beginStage();
       break;
-    case 'open-shop': showShop(); break;
+    case 'open-shop': openShop(); break;
     case 'buy-bomb': buy('bomb', btn); break;
     case 'buy-strength': buy('strength', btn); break;
     case 'buy-time': buy('time', btn); break;
@@ -1527,7 +1570,7 @@ function showMenu(){
         '<span>骨头 <b>$7</b></span><span>骷髅 <b>$20</b></span>' +
       '</div>' +
       '<p style="margin-top:.6em">越重的东西拉得越慢，大石头最费时间。问到号袋可能是钱、炸药或力量，炸药桶拉上来会炸掉周围一片。</p>' +
-      '<p><b>单人</b>：6 关，每关 60 秒，目标是累计金额，过关后可买道具。<br>' +
+      '<p><b>单人</b>：6 关，每关 60 秒，目标是累计金额，过关后可买道具（每种每关限购 1 次）。<br>' +
       '<b>双人</b>：同一矿坑抢同一批宝贝，3 回合各 60 秒，钱多者胜。</p>' +
     '</div>'
   );
@@ -1576,32 +1619,62 @@ function showAllClear(){
   );
 }
 
+function openShop(){
+  state.shopBought = new Set();
+  showShop();
+}
+
 function showShop(){
   state.phase = 'shop';
   const p = state.players[0];
+  if (!state.shopBought) state.shopBought = new Set();
+
   const items = [
-    { id: 'bomb', ico: '🧨', name: '炸药 ×1', desc: '拉到大石头时按 D 炸掉，钩子立刻回位', price: 250 },
+    { id: 'bomb', ico: '🧨', name: '炸药 ×1', desc: '拉到大石头时按 W 炸掉，钩子立刻回位', price: 250 },
     { id: 'strength', ico: '💪', name: '力量药水', desc: '下一关回收速度 +35%，重物也拉得快', price: 400 },
     { id: 'time', ico: '⏳', name: '时之沙漏', desc: '下一关时间 +10 秒', price: 350 }
   ];
-  let html = '<h2>矿工商店</h2><p>手头资金 <span class="money">$' + p.money + '</span></p><div class="shoplist">';
+
+  // 已持有的东西
+  const owned = [];
+  if (p.bombs > 0) owned.push('炸药 ×' + p.bombs);
+  if (p.strengthNext) owned.push('力量药水（下一关生效）');
+  if (state.extraTime > 0) owned.push('沙漏 +' + state.extraTime + 's（下一关）');
+
+  let html = '<h2>矿工商店</h2><p>手头资金 <span class="money">$' + p.money + '</span></p>';
+  html += '<p class="sub">每关每种道具限购 1 次</p>';
+  if (owned.length) html += '<p class="sub">已持有：' + owned.join(' · ') + '</p>';
+  html += '<div class="shoplist">';
+
   for (const it of items){
-    const can = p.money >= it.price;
-    html += '<div class="shopitem">' +
+    const bought = state.shopBought.has(it.id);
+    const can = !bought && p.money >= it.price;
+    let btn;
+    if (bought){
+      btn = '<button class="buy" disabled>已购买</button>';
+    } else {
+      btn = '<button class="buy" data-act="buy-' + it.id + '"' + (can ? '' : ' disabled') + '>$' + it.price + '</button>';
+    }
+    html += '<div class="shopitem' + (bought ? ' bought' : '') + '">' +
       '<span class="ico">' + it.ico + '</span>' +
       '<span class="txt"><span class="n">' + it.name + '</span><br><span class="d">' + it.desc + '</span></span>' +
-      '<button class="buy" data-act="buy-' + it.id + '"' + (can ? '' : ' disabled') + '>$' + it.price + '</button>' +
+      btn +
       '</div>';
   }
+
   html += '</div><div class="btns"><button class="ghost" data-act="shop-continue">不买了，下一关</button></div>';
   showOverlay(html);
 }
 
 function buy(id, btn){
   const p = state.players[0];
+  if (!p) return;
+  if (!state.shopBought) state.shopBought = new Set();
+  if (state.shopBought.has(id)) return;
   const price = { bomb: 250, strength: 400, time: 350 }[id];
-  if (!p || p.money < price) return;
+  if (p.money < price) return;
   p.money -= price;
+  state.shopBought.add(id);
   if (id === 'bomb') p.bombs++;
   if (id === 'strength') p.strengthNext = true;
   if (id === 'time') state.extraTime += 10;
