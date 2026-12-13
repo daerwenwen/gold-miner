@@ -55,8 +55,8 @@
   .shopitem .txt{flex:1;min-width:0}
   .shopitem .txt .n{color:#ffe3a3;font-weight:700;font-size:1.02em}
   .shopitem .txt .d{color:#9c8a72;font-size:.86em;line-height:1.5}
+  .shopitem .txt .own{display:block;color:#ffd873;font-size:.8em;font-weight:700;line-height:1.6;white-space:nowrap}
   .shopitem button{flex:none;padding:.55em 1em;font-size:.92em;min-width:4.6em}
-  .shopitem.bought{opacity:.55}
   .money{font-size:1.2em;color:#ffd873;font-weight:700}
   .scoreline{display:flex;justify-content:space-around;margin:1.2em 0;font-size:1.1em}
   .scoreline .p1{color:#7fd2ff}
@@ -156,7 +156,8 @@ const DUO_ROUNDS = [
   { time: 60, spawn: { goldS:4, goldM:3, goldL:2, goldXL:2, diamond:3, bag:2, tnt:1, rockS:5, rockL:2, mole:1 } }
 ];
 
-const retractSpeed = (w, strong) => (640 / (1 + 0.45 * w)) * (strong ? 1.35 : 1);
+const retractSpeed = (w, stacks) => (640 / (1 + 0.45 * w)) * (1 + 0.35 * (stacks || 0));
+const hookR = p => HOOK_R * (1 + (p.claw || 0));
 
 /* ---------- 音效（WebAudio 合成，无外部资源） ---------- */
 const Sfx = {
@@ -235,8 +236,7 @@ const state = {
   lastTs: 0,
   combo: 0,
   timeWarn: -1,
-  timeBonus: 0,
-  shopBought: null
+  timeBonus: 0
 };
 
 function makePlayer(x, id, name, accent){
@@ -250,8 +250,9 @@ function makePlayer(x, id, name, accent){
     speed: 300,
     money: 0,
     bombs: 0,
-    strength: false,
-    strengthNext: false,
+    strength: 0,           // 力量药水叠加层数
+    strengthNext: 0,
+    claw: 0,               // 钩爪强化层数（每层 +100% 尺寸）
     pulling: 0,
     flash: 0
   };
@@ -386,8 +387,9 @@ function beginStage(){
     p.held = null;
     p.phase = Math.random() * Math.PI * 2;
     p.pulling = 0;
-    p.strength = false;
-    if (p.strengthNext){ p.strength = true; p.strengthNext = false; }
+    p.strength = 0;
+    if (p.strengthNext){ p.strength = p.strengthNext; p.strengthNext = 0; }
+    // p.claw 是买断的装备，跨关保留
   });
 
   state.phase = 'playing';
@@ -537,7 +539,7 @@ function collectItem(p){
       return;
     }
     if (r < 0.22){
-      p.strength = true;
+      p.strength = (p.strength || 0) + 1;
       addFloat(p.x, p.y - 70, '力量提升！', '#8ef0a0', 1.15);
       Sfx.gem();
       return;
@@ -668,7 +670,7 @@ function updatePlayer(p, dt){
       for (let i = 0; i < state.items.length; i++){
         const it = state.items[i];
         if (it.grabbed) continue;
-        if (Math.hypot(it.x - tx, it.y - ty) <= it.r + HOOK_R){ hit = it; break; }
+        if (Math.hypot(it.x - tx, it.y - ty) <= it.r + hookR(p)){ hit = it; break; }
       }
       if (hit){
         hit.grabbed = true;
@@ -1186,6 +1188,8 @@ function drawHooks(){
     ctx.save();
     ctx.translate(tipX, tipY);
     ctx.rotate(-p.angle);
+    const cs = 1 + (p.claw || 0);
+    if (cs !== 1) ctx.scale(cs, cs);
     ctx.strokeStyle = '#cfd4d8';
     ctx.lineWidth = 3.2;
     ctx.lineCap = 'round';
@@ -1374,9 +1378,11 @@ function drawHUD(){
     ctx.beginPath(); ctx.roundRect(barX, barY, Math.max(4, barW * prog), barH, 4); ctx.fill();
 
     // 已生效的道具
-    let bx = 536;
-    if (p.strength){ bx = drawBuffPill(bx, 54, '力量 +35%', '#8ef0a0', 13) + 8; }
-    if (state.timeBonus > 0){ bx = drawBuffPill(bx, 54, '沙漏 +' + state.timeBonus + 's', '#8fd0ff', 13) + 8; }
+    const buffs = [];
+    if (p.strength > 0) buffs.push(['力量 +' + Math.round(p.strength * 35) + '%', '#8ef0a0']);
+    if (p.claw > 0) buffs.push(['钩爪 ×' + (1 + p.claw), '#f5b79c']);
+    if (state.timeBonus > 0) buffs.push(['沙漏 +' + state.timeBonus + 's', '#8fd0ff']);
+    drawBuffs(buffs, 520, 54, 816);
 
     // 关卡
     ctx.textAlign = 'left';
@@ -1418,7 +1424,26 @@ function drawDuoPanel(x, p, color, label){
 
   drawBombChip(x + 160, 52, p.bombs);
 
-  if (p.strength){ drawBuffPill(x, 72, '力量 +35%', '#8ef0a0', 11); }
+  if (p.strength > 0){ drawBuffPill(x, 72, '力量 +' + Math.round(p.strength * 35) + '%', '#8ef0a0', 10.5); }
+}
+
+function buffPillW(text, fs){
+  ctx.save();
+  ctx.font = 'bold ' + fs + 'px "PingFang SC",system-ui,sans-serif';
+  const w = ctx.measureText(text).width + 30;
+  ctx.restore();
+  return w;
+}
+
+function drawBuffs(list, x, cy, maxX){
+  if (!list.length) return;
+  let fs = 12;
+  const total = f => list.reduce((s, b) => s + buffPillW(b[0], f), 0) + 7 * (list.length - 1);
+  while (fs > 8.5 && x + total(fs) > maxX) fs -= 0.5;
+  let cur = x;
+  for (let i = 0; i < list.length; i++){
+    cur = drawBuffPill(cur, cy, list[i][0], list[i][1], fs) + 7;
+  }
 }
 
 function drawBuffPill(x, cy, text, color, fs){
@@ -1535,6 +1560,7 @@ function handleAction(act, btn){
     case 'open-shop': openShop(); break;
     case 'buy-bomb': buy('bomb', btn); break;
     case 'buy-strength': buy('strength', btn); break;
+    case 'buy-claw': buy('claw', btn); break;
     case 'buy-time': buy('time', btn); break;
   }
 }
@@ -1569,8 +1595,8 @@ function showMenu(){
         '<span>小石头 <b>$11</b></span><span>大石头 <b>$20</b></span>' +
         '<span>骨头 <b>$7</b></span><span>骷髅 <b>$20</b></span>' +
       '</div>' +
-      '<p style="margin-top:.6em">越重的东西拉得越慢，大石头最费时间。问到号袋可能是钱、炸药或力量，炸药桶拉上来会炸掉周围一片。</p>' +
-      '<p><b>单人</b>：6 关，每关 60 秒，目标是累计金额，过关后可买道具（每种每关限购 1 次）。<br>' +
+      '<p style="margin-top:.6em">越重的东西拉得越慢，大石头最费时间。问号袋可能是钱、炸药或力量，炸药桶拉上来会炸掉周围一片。</p>' +
+      '<p><b>单人</b>：6 关，每关 60 秒，目标是累计金额，过关后可买道具（不限购，效果叠加）。<br>' +
       '<b>双人</b>：同一矿坑抢同一批宝贝，3 回合各 60 秒，钱多者胜。</p>' +
     '</div>'
   );
@@ -1620,45 +1646,38 @@ function showAllClear(){
 }
 
 function openShop(){
-  state.shopBought = new Set();
   showShop();
 }
+
+const PRICES = { bomb: 250, strength: 400, claw: 600, time: 350 };
 
 function showShop(){
   state.phase = 'shop';
   const p = state.players[0];
-  if (!state.shopBought) state.shopBought = new Set();
+  if (!p) return;
 
   const items = [
-    { id: 'bomb', ico: '🧨', name: '炸药 ×1', desc: '拉到大石头时按 W 炸掉，钩子立刻回位', price: 250 },
-    { id: 'strength', ico: '💪', name: '力量药水', desc: '下一关回收速度 +35%，重物也拉得快', price: 400 },
-    { id: 'time', ico: '⏳', name: '时之沙漏', desc: '下一关时间 +10 秒', price: 350 }
+    { id: 'bomb', ico: '🧨', name: '炸药 ×1', desc: '拉到大石头时按 W 炸掉，钩子立刻回位',
+      price: 250, own: p.bombs, ownText: '已持有 ×' + p.bombs },
+    { id: 'strength', ico: '💪', name: '力量药水', desc: '下一关回收速度 +35%，可叠加',
+      price: 400, own: p.strengthNext, ownText: '已叠加 ×' + p.strengthNext + '（+' + (p.strengthNext * 35) + '%）' },
+    { id: 'claw', ico: '🪝', name: '铁爪强化', desc: '钩爪变大一倍，抓取范围更广，永久生效',
+      price: 600, own: p.claw, ownText: '已强化 ×' + p.claw + '（尺寸 ×' + (1 + p.claw) + '）' },
+    { id: 'time', ico: '⏳', name: '时之沙漏', desc: '下一关时间 +10 秒，可叠加',
+      price: 350, own: state.extraTime, ownText: '已叠加 +' + state.extraTime + 's' }
   ];
 
-  // 已持有的东西
-  const owned = [];
-  if (p.bombs > 0) owned.push('炸药 ×' + p.bombs);
-  if (p.strengthNext) owned.push('力量药水（下一关生效）');
-  if (state.extraTime > 0) owned.push('沙漏 +' + state.extraTime + 's（下一关）');
-
   let html = '<h2>矿工商店</h2><p>手头资金 <span class="money">$' + p.money + '</span></p>';
-  html += '<p class="sub">每关每种道具限购 1 次</p>';
-  if (owned.length) html += '<p class="sub">已持有：' + owned.join(' · ') + '</p>';
+  html += '<p class="sub">道具不限购，效果可叠加</p>';
   html += '<div class="shoplist">';
 
   for (const it of items){
-    const bought = state.shopBought.has(it.id);
-    const can = !bought && p.money >= it.price;
-    let btn;
-    if (bought){
-      btn = '<button class="buy" disabled>已购买</button>';
-    } else {
-      btn = '<button class="buy" data-act="buy-' + it.id + '"' + (can ? '' : ' disabled') + '>$' + it.price + '</button>';
-    }
-    html += '<div class="shopitem' + (bought ? ' bought' : '') + '">' +
+    const can = p.money >= it.price;
+    const extra = it.own > 0 ? '<span class="own">' + it.ownText + '</span>' : '';
+    html += '<div class="shopitem">' +
       '<span class="ico">' + it.ico + '</span>' +
-      '<span class="txt"><span class="n">' + it.name + '</span><br><span class="d">' + it.desc + '</span></span>' +
-      btn +
+      '<span class="txt"><span class="n">' + it.name + '</span><br><span class="d">' + it.desc + '</span>' + extra + '</span>' +
+      '<button class="buy" data-act="buy-' + it.id + '"' + (can ? '' : ' disabled') + '>$' + it.price + '</button>' +
       '</div>';
   }
 
@@ -1666,17 +1685,16 @@ function showShop(){
   showOverlay(html);
 }
 
-function buy(id, btn){
+function buy(id){
   const p = state.players[0];
-  if (!p) return;
-  if (!state.shopBought) state.shopBought = new Set();
-  if (state.shopBought.has(id)) return;
-  const price = { bomb: 250, strength: 400, time: 350 }[id];
-  if (p.money < price) return;
+  if (!p || state.phase !== 'shop') return;
+  const price = PRICES[id];
+  if (!price || p.money < price) return;
+
   p.money -= price;
-  state.shopBought.add(id);
   if (id === 'bomb') p.bombs++;
-  if (id === 'strength') p.strengthNext = true;
+  if (id === 'strength') p.strengthNext++;
+  if (id === 'claw') p.claw++;
   if (id === 'time') state.extraTime += 10;
   Sfx.coin(100);
   showShop();
